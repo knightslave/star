@@ -1,10 +1,25 @@
 # Noite Estrelada
 
-Cena animada em HTML Canvas, inspirada na pintura *A Noite Estrelada*, de Van Gogh. É uma obra generativa original: o céu é feito de milhares de pinceladas que seguem um campo de fluxo com redemoinhos, e as estrelas e a lua pulsam suavemente.
+*A Noite Estrelada*, de Van Gogh, desenhada com caracteres de texto numa tela de terminal. O código que "pinta" cada camada aparece sendo digitado embaixo, passo a passo, como se fosse rodado ao vivo com `node starry_night.js`.
 
-## Como funciona a animação
+É uma obra generativa original, inspirada na pintura: não é uma cópia da imagem.
 
-A pintura se forma aos poucos: primeiro o céu, depois as colinas, o vilarejo, o cipreste e a lua. Quando termina, as estrelas, o brilho da lua e as pinceladas de luz surgem suavemente. Clique ou toque na tela para repintar a cena do zero.
+## O que você vê
+
+1. `sky()`: o céu nasce em pinceladas, com caracteres que seguem a direção do vento (`-`, `\`, `|`, `/`).
+2. `swirls()`: dois redemoinhos de luz crescem de dentro para fora.
+3. `moon()`: a lua em crescente e seus anéis de luz.
+4. `stars()`: onze estrelas, uma depois da outra, que depois piscam.
+5. `hills()`: a grama sobe pelas colinas, com flores.
+6. `village()`: as casas acendem da esquerda para a direita.
+7. `cypress()`: o cipreste cresce como uma chama escura.
+
+A animação dura cerca de 22 segundos. Clique ou toque na tela para ver de novo.
+
+## Arquivos
+
+- `index.html`: a versão em estilo de terminal (a página principal).
+- `pintura.html`: a versão anterior, com a pintura feita de pinceladas desenhadas em canvas. Fica em `/pintura.html` no seu site.
 
 ## Como rodar
 
@@ -12,16 +27,16 @@ Não precisa de instalação nem de dependências. Abra o `index.html` no navega
 
 ## Publicar no GitHub Pages
 
-1. Crie um repositório e envie `index.html` e `README.md`.
+1. Envie `index.html`, `pintura.html` e `README.md` para a raiz do repositório.
 2. Vá em **Settings → Pages**.
 3. Em **Branch**, escolha `main` e a pasta `/ (root)`, e salve.
 4. Em alguns minutos a página estará em `https://SEU-USUARIO.github.io/NOME-DO-REPOSITORIO/`.
 
 ## Personalizar
 
-- `SKY`, `HILL`, `TREE`: paletas de cores do céu, das colinas e do cipreste.
+- `STEPS`: o texto do código mostrado em cada passo e a duração de cada um (`dur`, em segundos).
+- `SKY`, `GREENS`, `TREE`, `FLOWERS`: as paletas de cores.
 - `swirls`: posição, tamanho e sentido dos redemoinhos, dentro de `setup()`.
-- `BATCH`: pinceladas por quadro. Aumente para pintar mais rápido, diminua para pintar mais devagar (cerca de 6 segundos com o valor 300).
-- `rng(1889)`: troque a semente para gerar outra pintura.
+- O tamanho das letras é calculado pela largura da tela (`fs`, em `setup()`).
 
-A animação respeita `prefers-reduced-motion` e mostra um quadro estático nesse caso.
+A animação respeita `prefers-reduced-motion`: nesse caso a cena já aparece pronta.
