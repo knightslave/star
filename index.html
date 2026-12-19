@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noite Estrelada</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0c1a45; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Céu noturno pintado com pinceladas em redemoinho, estrelas pulsantes e uma lua"></canvas>
+<script>
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Gerador pseudoaleatório com semente: a pintura é sempre a mesma
+function rng(seed) {
+  return () => {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+let W, H, U, dpr, bg, swirls, stars, parts, moon, painter, doneAt, t0 = performance.now();
+
+const SKY = ['#0c1a45', '#17306b', '#24509a', '#3f7bc0', '#8fbfe6', '#e9e2a0'];
+const HILL = ['#0a1c26', '#102c36', '#183f42', '#21504a'];
+const TREE = ['#06110e', '#0d2a22', '#16402f', '#223f2a', '#0a1a24'];
+
+// Campo de fluxo: corrente horizontal ondulada + redemoinhos
+function field(x, y) {
+  let vx = 1;
+  let vy = 0.35 * Math.sin(x / (0.09 * U)) + 0.25 * Math.cos(y / (0.07 * U));
+  for (const s of swirls) {
+    const dx = x - s.x, dy = y - s.y, d = Math.hypot(dx, dy) + 1;
+    const w = 3 * s.k * Math.exp(-d / s.r);
+    vx += (-dy / d) * w * s.dir;
+    vy += (dx / d) * w * s.dir;
+  }
+  return Math.atan2(vy, vx);
+}
+
+function nearSwirl(x, y) {
+  let n = 0;
+  for (const s of swirls) n += Math.exp(-Math.hypot(x - s.x, y - s.y) / (s.r * 1.2));
+  return n;
+}
+
+function stroke(g, x, y, angle0, steps, len, width, color, follow) {
+  g.beginPath();
+  g.moveTo(x, y);
+  let a = angle0;
+  for (let i = 0; i < steps; i++) {
+    a = follow ? follow(x, y, i) : a;
+    x += Math.cos(a) * len;
+    y += Math.sin(a) * len;
+    g.lineTo(x, y);
+  }
+  g.strokeStyle = color;
+  g.lineWidth = width;
+  g.stroke();
+}
+
+function hillY(x) {
+  return H * 0.76 + Math.sin(x / (0.14 * U)) * 0.03 * H + Math.sin(x / (0.05 * U) + 1) * 0.012 * H;
+}
+
+// Ritmo da pintura: a cada quadro são desenhadas BATCH pinceladas.
+// Aumente BATCH para pintar mais rápido, diminua para pintar mais devagar.
+const BATCH = 300;
+
+function* paintBackground() {
+  const r = rng(1889);
+  const g = bg.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+
+  const sky = g.createLinearGradient(0, 0, 0, H * 0.78);
+  sky.addColorStop(0, '#0a1840');
+  sky.addColorStop(1, '#2a5a9a');
+  g.fillStyle = sky;
+  g.fillRect(0, 0, W, H);
+
+  // Céu: pinceladas que seguem o campo de fluxo
+  const skyH = H * 0.8;
+  const n = Math.floor(W * H / 28);
+  for (let i = 0; i < n; i++) {
+    if (i % BATCH === 0) yield;
+    const x = r() * W, y = r() * skyH;
+    const tone = (y / skyH) * 3.4 + nearSwirl(x, y) * 1.7 + (r() - 0.5) * 1.5;
+    const idx = Math.max(0, Math.min(5, Math.round(tone)));
+    g.globalAlpha = 0.55 + r() * 0.4;
+    stroke(g, x, y, 0, 8 + (r() * 7 | 0), 3.2 * U / 900,
+      Math.max(2, (2 + r() * 3) * U / 900), SKY[idx],
+      (px, py) => field(px, py));
+  }
+  g.globalAlpha = 1;
+
+  // Colinas
+  g.beginPath();
+  g.moveTo(0, H);
+  for (let x = 0; x <= W; x += 6) g.lineTo(x, hillY(x));
+  g.lineTo(W, H);
+  g.closePath();
+  g.fillStyle = '#0d242d';
+  g.fill();
+  for (let i = 0; i < W * H / 90; i++) {
+    if (i % BATCH === 0) yield;
+    const x = r() * W, y = hillY(x) + r() * (H - hillY(x));
+    stroke(g, x, y, 0, 6, 3 * U / 900, Math.max(2, 3 * U / 900), HILL[r() * 4 | 0],
+      (px, py) => Math.sin(px / (0.06 * U) + py / (0.04 * U)) * 0.35);
+  }
+
+  // Vilarejo
+  const vr = rng(7);
+  for (let i = 0; i < 16; i++) {
+    yield;
+    const hx = W * 0.44 + i * W * 0.032 + vr() * 8;
+    const hw = (0.022 + vr() * 0.018) * U, hh = (0.025 + vr() * 0.03) * U;
+    const hy = hillY(hx) + 0.012 * U;
+    g.fillStyle = vr() > 0.5 ? '#142540' : '#1a2e4c';
+    g.fillRect(hx, hy - hh, hw, hh);
+    g.beginPath();
+    g.moveTo(hx - 3, hy - hh);
+    g.lineTo(hx + hw / 2, hy - hh - hw * 0.45);
+    g.lineTo(hx + hw + 3, hy - hh);
+    g.fill();
+    if (vr() > 0.35) {
+      g.fillStyle = '#f5c84c';
+      g.fillRect(hx + hw * 0.25, hy - hh * 0.7, hw * 0.22, hh * 0.28);
+    }
+  }
+  // Igreja
+  const cx = W * 0.64, cy = hillY(cx) + 0.012 * U;
+  g.fillStyle = '#10203a';
+  g.fillRect(cx, cy - 0.06 * U, 0.03 * U, 0.06 * U);
+  g.beginPath();
+  g.moveTo(cx - 3, cy - 0.06 * U);
+  g.lineTo(cx + 0.015 * U, cy - 0.17 * U);
+  g.lineTo(cx + 0.03 * U + 3, cy - 0.06 * U);
+  g.fill();
+
+  // Cipreste
+  const tr = rng(42);
+  const baseX = W * 0.17, topY = H * 0.2;
+  const centerX = t => baseX + 0.02 * W * Math.sin(t * 5);
+  const halfW = t => 0.065 * W * Math.pow(1 - t, 0.6) * (1 + 0.25 * Math.sin(t * 9)) + 3;
+  g.fillStyle = '#06110e';
+  g.beginPath();
+  for (let i = 0; i <= 40; i++) {
+    const t = i / 40;
+    g.lineTo(centerX(t) - halfW(t) * 0.8, H - t * (H - topY));
+  }
+  for (let i = 40; i >= 0; i--) {
+    const t = i / 40;
+    g.lineTo(centerX(t) + halfW(t) * 0.8, H - t * (H - topY));
+  }
+  g.fill();
+  for (let i = 0; i < 9000; i++) {
+    if (i % 150 === 0) yield;
+    const t = Math.pow(tr(), 0.85);
+    const off = (tr() - 0.5) * 2;
+    const x = centerX(t) + off * halfW(t);
+    const y = H - t * (H - topY);
+    const a = -Math.PI / 2 + off * 0.5 + Math.sin(t * 12) * 0.3;
+    stroke(g, x, y, a, 5, 4 * U / 900, Math.max(2, 3.2 * U / 900), TREE[tr() * 5 | 0],
+      (px, py, k) => a + Math.sin(k * 0.9 + t * 20) * 0.25);
+  }
+  yield;
+  paintMoon();
+}
+
+function setup() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight; U = Math.min(W, H * 1.4);
+  cv.width = W * dpr; cv.height = H * dpr;
+  bg = document.createElement('canvas');
+  bg.width = W * dpr; bg.height = H * dpr;
+
+  swirls = [
+    { x: W * 0.45, y: H * 0.30, r: 0.20 * U, k: 1.5, dir: 1 },
+    { x: W * 0.68, y: H * 0.27, r: 0.12 * U, k: 1.2, dir: -1 }
+  ];
+  moon = { x: W * 0.85, y: H * 0.16, r: 0.05 * U };
+
+  const r = rng(33);
+  stars = [];
+  for (let i = 0; i < 11; i++) {
+    let x, y;
+    do { x = W * (0.25 + r() * 0.7); y = H * (0.06 + r() * 0.42); }
+    while (Math.hypot(x - moon.x, y - moon.y) < moon.r * 3);
+    stars.push({ x, y, r: (0.011 + r() * 0.01) * U, ph: r() * 6.28, big: true });
+  }
+  for (let i = 0; i < 90; i++)
+    stars.push({ x: r() * W, y: r() * H * 0.55, r: (0.002 + r() * 0.003) * U, ph: r() * 6.28, big: false });
+
+  parts = Array.from({ length: Math.floor(W * H / 3500) }, () => ({ x: r() * W, y: r() * H * 0.75 }));
+
+  painter = paintBackground();
+  doneAt = 0;
+  if (reduceMotion) {
+    // Sem animação: pinta tudo de uma vez
+    for (const _ of painter);
+    painter = null;
+    doneAt = -1e9;
+  }
+}
+
+// Lua em crescente, também feita de pinceladas
+function paintMoon() {
+  const g = bg.getContext('2d');
+  const r = rng(5);
+  const off = moon.r * 0.55;
+  g.lineCap = 'round';
+  for (let i = 0; i < 700; i++) {
+    const a = r() * 6.283, d = Math.sqrt(r()) * moon.r;
+    const x = moon.x + Math.cos(a) * d, y = moon.y + Math.sin(a) * d;
+    if (Math.hypot(x - (moon.x + off), y - (moon.y - off * 0.3)) < moon.r * 0.92) continue;
+    stroke(g, x, y, a + 1.57, 3, 2.2 * U / 900, Math.max(2, 3 * U / 900),
+      r() > 0.4 ? '#f6dc6a' : '#ffe99a', (px, py, k) => a + 1.57 + k * 0.2);
+  }
+}
+
+function drawStar(s, time) {
+  const pulse = 1 + 0.18 * Math.sin(time * 1.3 + s.ph);
+  const R = s.r * (s.big ? 3.4 : 2.4) * pulse;
+  const grad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, R);
+  grad.addColorStop(0, 'rgba(255,246,176,0.95)');
+  grad.addColorStop(0.35, 'rgba(244,214,96,0.45)');
+  grad.addColorStop(1, 'rgba(244,214,96,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.arc(s.x, s.y, R, 0, 6.283); ctx.fill();
+  if (!s.big) return;
+  ctx.lineWidth = Math.max(2, 3 * U / 900);
+  ctx.setLineDash([7, 6]);
+  for (let k = 1; k <= 2; k++) {
+    ctx.strokeStyle = `rgba(245,225,120,${0.34 - k * 0.1})`;
+    ctx.lineDashOffset = -time * 8 * (k % 2 ? 1 : -1);
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r * (1.7 + k * 1.3) * pulse, 0, 6.283); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+}
+
+function frame(now) {
+  const time = reduceMotion ? 0 : (now - t0) / 1000;
+  // Avança a pintura: um lote de pinceladas por quadro
+  if (painter && painter.next().done) {
+    painter = null;
+    doneAt = performance.now();
+  }
+  // Estrelas, lua e pinceladas de luz surgem suavemente quando a pintura termina
+  const reveal = painter ? 0 : Math.min(1, (performance.now() - doneAt) / 1500);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.drawImage(bg, 0, 0, W, H);
+  ctx.globalAlpha = reveal;
+  ctx.lineCap = 'round';
+
+  // Pinceladas de luz que flutuam pelo campo de fluxo
+  ctx.lineWidth = Math.max(2, 2.5 * U / 900);
+  ctx.strokeStyle = 'rgba(190,220,255,0.22)';
+  ctx.beginPath();
+  for (const p of parts) {
+    const a = field(p.x, p.y);
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + Math.cos(a) * 9, p.y + Math.sin(a) * 9);
+    if (!reduceMotion) { p.x += Math.cos(a) * 0.7; p.y += Math.sin(a) * 0.7; }
+    if (p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H * 0.78) { p.x = Math.random() * W; p.y = Math.random() * H * 0.7; }
+  }
+  ctx.stroke();
+
+  // Brilho pulsante da lua
+  const mp = 1 + 0.06 * Math.sin(time * 0.9);
+  const mg = ctx.createRadialGradient(moon.x, moon.y, moon.r * 0.8, moon.x, moon.y, moon.r * 3.2 * mp);
+  mg.addColorStop(0, 'rgba(246,220,106,0.35)');
+  mg.addColorStop(1, 'rgba(246,220,106,0)');
+  ctx.fillStyle = mg;
+  ctx.beginPath(); ctx.arc(moon.x, moon.y, moon.r * 3.2 * mp, 0, 6.283); ctx.fill();
+
+  for (const s of stars) drawStar(s, time);
+  ctx.globalAlpha = 1;
+  if (!reduceMotion) requestAnimationFrame(frame);
+}
+
+function restart() {
+  setup();
+  if (reduceMotion) requestAnimationFrame(frame);
+}
+
+let resizeTimer;
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(restart, 200);
+});
+// Clique ou toque: repinta a cena do zero
+cv.addEventListener('click', restart);
+
+setup();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
